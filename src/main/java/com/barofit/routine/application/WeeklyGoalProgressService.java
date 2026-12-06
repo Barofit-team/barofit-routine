@@ -54,54 +54,37 @@ public class WeeklyGoalProgressService {
     }
     if (me == null || !userId.toString().equals(me.path("id").asText()))
       throw new RoutineException(RoutineErrorCode.PROFILE_UNAVAILABLE);
-    JsonNode goal = me.path("profile").path("weeklyWorkoutDays");
-    if (!me.path("isOnboarded").asBoolean() || !goal.isInt())
+    JsonNode profileGoal = me.path("profile").path("weeklyWorkoutDays");
+    if (!me.path("isOnboarded").asBoolean() || !profileGoal.isInt())
       throw new RoutineException(RoutineErrorCode.ONBOARDING_REQUIRED);
-    JsonNode progress;
+    JsonNode state;
     try {
-      progress =
+      state =
           workout
               .get()
-              .uri(uri ->
-                  uri.path("/api/v1/workout-sessions/weekly-progress")
-                      .queryParam("weekStart", weekStart)
-                      .build())
+              .uri("/api/v1/workout-sessions/engagement")
               .headers(h -> h.setBearerAuth(accessToken))
               .retrieve()
               .body(JsonNode.class);
     } catch (RestClientException e) {
       throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
     }
-    if (progress == null
-        || !weekStart.toString().equals(progress.path("weekStart").asText())
-        || !progress.path("completedDates").isArray())
+    if (state == null || !state.path("weeks").isArray())
       throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
-    List<LocalDate> dates = new java.util.ArrayList<>();
-    for (JsonNode date : progress.path("completedDates")) dates.add(LocalDate.parse(date.asText()));
-    int completed = dates.size();
-    JsonNode streak;
-    try {
-      streak =
-          workout
-              .get()
-              .uri(uri ->
-                  uri.path("/api/v1/workout-sessions/weekly-streak")
-                      .queryParam("weeklyGoal", goal.intValue())
-                      .build())
-              .headers(h -> h.setBearerAuth(accessToken))
-              .retrieve()
-              .body(JsonNode.class);
-    } catch (RestClientException e) {
-      throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
+    for (JsonNode week : state.path("weeks")) {
+      if (!weekStart.toString().equals(week.path("weekStart").asText())) continue;
+      var dates = new java.util.ArrayList<LocalDate>();
+      week.path("completedDates").forEach(d -> dates.add(LocalDate.parse(d.asText())));
+      int goal = week.path("weeklyGoal").asInt();
+      int actual = week.path("actualDays").asInt();
+      return new Result(
+          weekStart,
+          goal,
+          actual,
+          Math.min(goal, actual + week.path("bonusDays").asInt()),
+          List.copyOf(dates),
+          state.path("streakWeeks").asInt());
     }
-    if (streak == null || !streak.path("streakWeeks").isInt())
-      throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
-    return new Result(
-        weekStart,
-        goal.intValue(),
-        completed,
-        Math.min(goal.intValue(), completed),
-        List.copyOf(dates),
-        streak.path("streakWeeks").intValue());
+    throw new RoutineException(RoutineErrorCode.INVALID_PLAN);
   }
 }
