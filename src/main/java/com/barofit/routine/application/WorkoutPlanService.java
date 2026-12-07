@@ -26,6 +26,13 @@ public class WorkoutPlanService {
   private final RestClient identity;
   private final Clock clock;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate engagementJdbc;
+
+  @org.springframework.beans.factory.annotation.Value(
+      "${barofit.workout.base-url:http://localhost:3006}")
+  private String workoutBaseUrl;
+
   public WorkoutPlanService(
       WorkoutPlanRepository plans,
       RoutineRepository routines,
@@ -54,7 +61,8 @@ public class WorkoutPlanService {
       Detail routine,
       List<Step> steps,
       Integer estimatedMinutes,
-      Integer estimatedKcal) {}
+      Integer estimatedKcal,
+      Long version) {}
 
   public record Week(LocalDate weekStart, List<Day> days) {}
 
@@ -84,6 +92,7 @@ public class WorkoutPlanService {
 
   @Transactional
   public Day assign(UUID userId, LocalDate date, UUID routineId, String accessToken) {
+    lockPlans(userId);
     Routine routine =
         routines
             .findById(routineId)
@@ -111,6 +120,7 @@ public class WorkoutPlanService {
 
   @Transactional
   public Day customize(UUID userId, LocalDate date, DailyRoutineCustomization input, String token) {
+    lockPlans(userId);
     Routine source =
         routines
             .findById(input.sourceRoutineId())
@@ -172,6 +182,7 @@ public class WorkoutPlanService {
 
   @Transactional
   public void remove(UUID userId, LocalDate date) {
+    lockPlans(userId);
     plans.findByOwnerUserIdAndPlanDate(userId, date).ifPresent(plans::delete);
   }
 
@@ -213,7 +224,7 @@ public class WorkoutPlanService {
 
   private Day day(LocalDate date, WorkoutPlan plan, BigDecimal weightKg) {
     if (plan == null || !CatalogVisibility.available(plan.getRoutine()))
-      return new Day(date, null, null, List.of(), null, null);
+      return new Day(date, null, null, List.of(), null, null, null);
     Routine routine = plan.getRoutine();
     List<Step> steps = new ArrayList<>();
     Detail detail = Detail.from(routine);
@@ -232,7 +243,99 @@ public class WorkoutPlanService {
         detail,
         List.copyOf(steps),
         estimate.estimatedMinutes(),
-        estimate.estimatedKcal());
+        estimate.estimatedKcal(),
+        plan.getVersion());
+  }
+
+  private void lockPlans(UUID user) {
+    engagementJdbc.queryForObject(
+        "SELECT pg_advisory_xact_lock(hashtextextended(?,1))", Object.class, user.toString());
+  }
+
+  public record Move(
+      LocalDate beforeDate,
+      LocalDate afterDate,
+      UUID routineId,
+      String routineName,
+      UUID planId,
+      long version) {}
+
+  public record PostponeResult(java.util.List<Move> changes) {}
+
+  @Transactional
+  public PostponeResult postpone(
+      UUID user,
+      LocalDate date,
+      UUID expectedPlanId,
+      long expectedVersion,
+      java.util.List<Move> expectedChanges,
+      String accessToken) {
+    lockPlans(user);
+    LocalDate today = LocalDate.now(clock.withZone(SEOUL));
+    LocalDate end = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+    if (date.isBefore(today) || date.isAfter(end))
+      throw new RoutineException(RoutineErrorCode.INVALID_PLAN);
+    var origin =
+        plans
+            .findByOwnerUserIdAndPlanDate(user, date)
+            .orElseThrow(() -> new RoutineException(RoutineErrorCode.INVALID_PLAN));
+    if (!origin.getId().equals(expectedPlanId) || origin.getVersion() != expectedVersion)
+      throw new RoutineException(RoutineErrorCode.PLAN_CONFLICT);
+    LocalDate empty = date.plusDays(1);
+    while (!empty.isAfter(end) && plans.findByOwnerUserIdAndPlanDate(user, empty).isPresent())
+      empty = empty.plusDays(1);
+    if (empty.isAfter(end)) throw new RoutineException(RoutineErrorCode.INVALID_PLAN);
+    // Fail closed when Workout cannot verify completed dates. Never move a completed day's plan.
+    java.util.Set<LocalDate> completed = new java.util.HashSet<>();
+    try {
+      var factory =
+          new JdkClientHttpRequestFactory(
+              java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+      factory.setReadTimeout(Duration.ofSeconds(3));
+      JsonNode state =
+          RestClient.builder()
+              .baseUrl(workoutBaseUrl)
+              .requestFactory(factory)
+              .build()
+              .get()
+              .uri(
+                  "/api/v1/workout-sessions/weekly-progress?weekStart="
+                      + today.with(
+                          java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)))
+              .headers(h -> h.setBearerAuth(accessToken))
+              .retrieve()
+              .body(JsonNode.class);
+      if (state == null || !state.path("completedDates").isArray())
+        throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
+      state.path("completedDates").forEach(d -> completed.add(LocalDate.parse(d.asText())));
+    } catch (RestClientException e) {
+      throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
+    }
+    var changes = new java.util.ArrayList<Move>();
+    for (LocalDate cursor = date; cursor.isBefore(empty); cursor = cursor.plusDays(1)) {
+      if (completed.contains(cursor) || completed.contains(cursor.plusDays(1)))
+        throw new RoutineException(RoutineErrorCode.PLAN_CONFLICT);
+      var plan = plans.findByOwnerUserIdAndPlanDate(user, cursor).orElseThrow();
+      changes.add(
+          new Move(
+              cursor,
+              cursor.plusDays(1),
+              plan.getRoutine().getId(),
+              plan.getRoutine().getName(),
+              plan.getId(),
+              plan.getVersion()));
+    }
+    if (!changes.equals(expectedChanges))
+      throw new RoutineException(RoutineErrorCode.PLAN_CONFLICT);
+    for (int i = changes.size() - 1; i >= 0; i--) {
+      Move move = changes.get(i);
+      var plan = plans.findByOwnerUserIdAndPlanDate(user, move.beforeDate()).orElseThrow();
+      plans.saveAndFlush(
+          new WorkoutPlan(user, move.afterDate(), plan.getRoutine(), clock.instant()));
+      plans.delete(plan);
+      plans.flush();
+    }
+    return new PostponeResult(java.util.List.copyOf(changes));
   }
 
   private BigDecimal weight(UUID userId, String accessToken) {

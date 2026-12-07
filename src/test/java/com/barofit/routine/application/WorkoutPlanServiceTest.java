@@ -41,8 +41,11 @@ class WorkoutPlanServiceTest {
   }
 
   private WorkoutPlanService service(String identityBaseUrl) {
-    return new WorkoutPlanService(
-        plans, routines, Clock.fixed(NOW, ZoneOffset.UTC), identityBaseUrl);
+    var service =
+        new WorkoutPlanService(plans, routines, Clock.fixed(NOW, ZoneOffset.UTC), identityBaseUrl);
+    ReflectionTestUtils.setField(
+        service, "engagementJdbc", mock(org.springframework.jdbc.core.JdbcTemplate.class));
+    return service;
   }
 
   private static void setId(Object entity, UUID id) {

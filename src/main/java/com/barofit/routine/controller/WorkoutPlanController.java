@@ -98,6 +98,28 @@ public class WorkoutPlanController {
     return service.customize(currentUser.userId(), date, request, jwt.getTokenValue());
   }
 
+  public record PostponeRequest(
+      @NotNull UUID expectedPlanId,
+      @NotNull Long expectedVersion,
+      @NotNull java.util.List<WorkoutPlanService.Move> expectedChanges) {}
+
+  @PostMapping("/{date}/postpone")
+  @Operation(
+      summary = "이번 주 안에서 일정을 다음날로 미루기",
+      description = "겹치는 계획은 빈 날짜까지 순서대로 이동합니다. 완료 날짜는 이동하지 않고, 전체 변경은 하나의 트랜잭션으로 저장합니다.")
+  public WorkoutPlanService.PostponeResult postpone(
+      @PathVariable LocalDate date,
+      @Valid @RequestBody PostponeRequest input,
+      @AuthenticationPrincipal Jwt jwt) {
+    return service.postpone(
+        currentUser.userId(),
+        date,
+        input.expectedPlanId(),
+        input.expectedVersion(),
+        input.expectedChanges(),
+        jwt.getTokenValue());
+  }
+
   @DeleteMapping("/{date}")
   @Operation(summary = "날짜의 루틴 배정 제거", description = "빈 날짜도 204를 반환합니다. 이미 시작한 운동 세션의 스냅샷은 유지됩니다.")
   public ResponseEntity<Void> remove(

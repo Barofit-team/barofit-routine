@@ -20,6 +20,10 @@ public class TemplateRecommendationService {
   private final RoutineRepository routines;
   private final RestClient identity;
 
+  @org.springframework.beans.factory.annotation.Value(
+      "${barofit.workout.base-url:http://localhost:3006}")
+  private String workoutBaseUrl;
+
   public TemplateRecommendationService(
       RoutineRepository routines,
       @Value("${barofit.identity.base-url:http://localhost:3004}") String identityBaseUrl) {
@@ -65,7 +69,58 @@ public class TemplateRecommendationService {
             ? me.path("profile").path("weightKg").decimalValue()
             : null;
     List<Routine> candidates = routines.findByTypeOrderByCreatedAtAscIdAsc(RoutineType.TEMPLATE);
+    try {
+      var factory =
+          new JdkClientHttpRequestFactory(
+              HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+      factory.setReadTimeout(Duration.ofSeconds(3));
+      JsonNode state =
+          RestClient.builder()
+              .baseUrl(workoutBaseUrl)
+              .requestFactory(factory)
+              .build()
+              .get()
+              .uri("/api/v1/workout-sessions/engagement")
+              .headers(h -> h.setBearerAuth(accessToken))
+              .retrieve()
+              .body(JsonNode.class);
+      if (state == null || !state.path("weeks").isArray())
+        throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
+      boolean first = true;
+      for (JsonNode week : state.path("weeks"))
+        if (week.path("actualDays").asInt() > 0) first = false;
+      if (first) return firstWorkout(profile, candidates, weightKg);
+    } catch (RestClientException e) {
+      throw new RoutineException(RoutineErrorCode.WORKOUT_UNAVAILABLE);
+    }
     return select(profile, candidates, weightKg);
+  }
+
+  static Result firstWorkout(Profile profile, List<Routine> templates, BigDecimal weightKg) {
+    var lowerId = UUID.fromString("00000000-0000-0000-0000-000000000004");
+    var easy =
+        templates.stream()
+            .filter(CatalogVisibility::available)
+            .filter(t -> t.getDifficulty() == Difficulty.BEGINNER)
+            .filter(t -> DiscomfortRecommendationPolicy.eligible(t, profile.discomfortAreas))
+            .sorted(
+                Comparator.<Routine>comparingInt(t ->
+                        t.getId().equals(lowerId)
+                            ? 0
+                            : t.getCategory() == RoutineCategory.LOWER_BODY ? 1 : 2)
+                    .thenComparingInt(t -> WorkoutEstimate.of(t, weightKg).estimatedMinutes())
+                    .thenComparing(Routine::getId))
+            .findFirst();
+    if (easy.isEmpty()) return new Result(List.of(), "불편 부위 조건에 맞는 쉬운 첫 운동이 없어요.");
+    var routine = easy.get();
+    return new Result(
+        List.of(
+            new Recommendation(
+                Detail.from(routine),
+                "첫 운동은 가벼운 초급 루틴으로 시작해요.",
+                true,
+                WorkoutEstimate.of(routine, weightKg).estimatedKcal())),
+        "각 종목의 시작 자세와 촬영 방향을 먼저 확인해 주세요.");
   }
 
   static Result select(Profile profile, List<Routine> templates) {

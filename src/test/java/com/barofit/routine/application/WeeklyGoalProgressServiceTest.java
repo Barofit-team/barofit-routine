@@ -139,30 +139,21 @@ class WeeklyGoalProgressServiceTest {
                 + userId
                 + "\",\"isOnboarded\":true,"
                 + "\"profile\":{\"weeklyWorkoutDays\":2}}");
-    // weeklyGoal=2이지만 완료일은 3일 -> goalProgress는 2로 clamp돼야 한다.
     workoutServer =
         fakeServer(
-            "/api/v1/workout-sessions/weekly-progress",
-            "{\"weekStart\":\"2026-03-09\",\"completedDates\":"
-                + "[\"2026-03-09\",\"2026-03-10\",\"2026-03-11\"]}");
-    workoutServer.createContext(
-        "/api/v1/workout-sessions/weekly-streak",
-        exchange -> {
-          byte[] body = "{\"streakWeeks\":3}".getBytes(StandardCharsets.UTF_8);
-          exchange.getResponseHeaders().add("Content-Type", "application/json");
-          exchange.sendResponseHeaders(200, body.length);
-          try (var out = exchange.getResponseBody()) {
-            out.write(body);
-          }
-        });
+            "/api/v1/workout-sessions/engagement",
+            """
+            {"streakWeeks":3,"weeks":[{"weekStart":"2026-03-09","weeklyGoal":3,"actualDays":3,"bonusDays":1,
+            "completedDates":["2026-03-09","2026-03-10","2026-03-11"]}]}
+            """);
     var service = new WeeklyGoalProgressService(baseUrl(identityServer), baseUrl(workoutServer));
 
     var result = service.get(userId, MONDAY, "t");
 
     assertThat(result.streakWeeks()).isEqualTo(3);
-    assertThat(result.weeklyGoal()).isEqualTo(2);
+    assertThat(result.weeklyGoal()).isEqualTo(3);
     assertThat(result.completedCount()).isEqualTo(3);
-    assertThat(result.goalProgress()).isEqualTo(2);
+    assertThat(result.goalProgress()).isEqualTo(3);
     assertThat(result.completedDates())
         .containsExactly(
             LocalDate.of(2026, 3, 9), LocalDate.of(2026, 3, 10), LocalDate.of(2026, 3, 11));

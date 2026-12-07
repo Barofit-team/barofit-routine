@@ -20,6 +20,31 @@ class TemplateRecommendationPolicyTest {
   @Autowired ExerciseRepository exercises;
 
   @Test
+  void firstWorkoutUsesOriginalEasyLowerTemplateEvenForAdvancedAccountsAndRespectsDiscomfort() {
+    var templates = routines.findByTypeOrderByCreatedAtAscIdAsc(RoutineType.TEMPLATE);
+    var result =
+        TemplateRecommendationService.firstWorkout(
+            new TemplateRecommendationService.Profile("STRENGTH", "ADVANCED", 6, Set.of()),
+            templates,
+            BigDecimal.valueOf(65));
+    assertThat(result.recommendations()).hasSize(1);
+    assertThat(result.recommendations().getFirst().template().id())
+        .isEqualTo(java.util.UUID.fromString("00000000-0000-0000-0000-000000000004"));
+    assertThat(result.recommendations().getFirst().template().difficulty().name())
+        .isEqualTo("BEGINNER");
+    var restricted =
+        TemplateRecommendationService.firstWorkout(
+            new TemplateRecommendationService.Profile("STRENGTH", "NOVICE", 3, Set.of("LEG_ANKLE")),
+            templates,
+            BigDecimal.valueOf(65));
+    assertThat(restricted.recommendations())
+        .allMatch(r ->
+            !r.template()
+                .id()
+                .equals(java.util.UUID.fromString("00000000-0000-0000-0000-000000000004")));
+  }
+
+  @Test
   void everySeedExerciseHasPersistedDiscomfortMappingIncludingFutureSupport() {
     var catalog = exercises.findAll();
     assertThat(catalog).hasSize(47);
