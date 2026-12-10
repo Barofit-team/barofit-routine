@@ -180,6 +180,18 @@ public class WorkoutPlanService {
     return assign(userId, date, copy.getId(), token);
   }
 
+  /** 추천 조합으로 만든 날짜별 사용자 루틴을 저장하고 그날 계획에 배정한다. 검증은 호출하는 쪽에서 끝낸다. */
+  @Transactional
+  public Day assignComposed(UUID userId, LocalDate date, Routine composed, String token) {
+    if (composed.getType() != RoutineType.USER
+        || !composed.isDateScoped()
+        || !userId.equals(composed.getOwnerUserId()))
+      throw new RoutineException(RoutineErrorCode.INVALID_PLAN);
+    lockPlans(userId);
+    routines.saveAndFlush(composed);
+    return assign(userId, date, composed.getId(), token);
+  }
+
   @Transactional
   public void remove(UUID userId, LocalDate date) {
     lockPlans(userId);

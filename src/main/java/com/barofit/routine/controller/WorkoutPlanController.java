@@ -1,5 +1,6 @@
 package com.barofit.routine.controller;
 
+import com.barofit.routine.application.TemplateRecommendationService;
 import com.barofit.routine.application.WeeklyGoalProgressService;
 import com.barofit.routine.application.WorkoutPlanService;
 import com.barofit.routine.auth.CurrentUserProvider;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 public class WorkoutPlanController {
   private final WorkoutPlanService service;
   private final WeeklyGoalProgressService progress;
+  private final TemplateRecommendationService recommendations;
   private final CurrentUserProvider currentUser;
 
   public record AssignRequest(@NotNull UUID routineId) {}
@@ -84,6 +86,25 @@ public class WorkoutPlanController {
       @Valid @RequestBody AssignRequest request,
       @AuthenticationPrincipal Jwt jwt) {
     return service.assign(currentUser.userId(), date, request.routineId(), jwt.getTokenValue());
+  }
+
+  @PutMapping("/{date}/recommendation")
+  @Operation(
+      summary = "추천 조합으로 날짜에 루틴 배정",
+      description =
+          "추천 응답의 템플릿 ID와 슬롯별 종목을 보내면 서버가 추천 규칙(AI 판별 종목·난이도·불편 부위)으로 다시 검증하고, 그 날짜 전용 루틴으로 저장해 배정합니다. 같은 날짜에 다시 호출하면 교체합니다. 규칙에 맞지 않으면 400입니다.")
+  public WorkoutPlanService.Day chooseRecommendation(
+      @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+      @Valid @RequestBody com.barofit.routine.dto.RecommendedRoutineChoice request,
+      @AuthenticationPrincipal Jwt jwt) {
+    return recommendations.choose(
+        currentUser.userId(),
+        date,
+        request.templateId(),
+        request.exercises().stream()
+            .map(p -> java.util.Map.entry(p.slotId(), p.exerciseId()))
+            .toList(),
+        jwt.getTokenValue());
   }
 
   @PutMapping("/{date}/customization")
