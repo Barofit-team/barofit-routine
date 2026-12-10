@@ -687,6 +687,9 @@ class RoutineApiTests {
         .andExpect(jsonPath("$.components.securitySchemes.routineAuth.scheme").value("bearer"))
         .andExpect(jsonPath("$.paths['/api/v1/workout-plans'].get").exists())
         .andExpect(jsonPath("$.paths['/api/v1/workout-plans/{date}'].put").exists())
+        .andExpect(jsonPath("$.paths['/api/v1/workout-plans/{date}/recommendation'].put").exists())
+        .andExpect(
+            jsonPath("$.components.schemas.RecommendedRoutineChoice.properties.exercises").exists())
         .andExpect(jsonPath("$.paths['/api/v1/workout-plans/today'].get").exists());
     mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
   }
@@ -700,7 +703,7 @@ class RoutineApiTests {
             jdbc.queryForObject(
                 "SELECT count(*) FROM routine.flyway_schema_history WHERE success AND version IS NOT NULL",
                 Integer.class))
-        .isEqualTo(18);
+        .isEqualTo(19);
   }
 
   private ResultActions create(String body) throws Exception {
