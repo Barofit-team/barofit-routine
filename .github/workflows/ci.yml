@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-and-test:
-    uses: Barofit-team/barofit-common/.github/workflows/reusable-ci.yml@0e7ea3e99ec8fa7da37255446bd85b66ce843855
+    uses: Barofit-team/barofit-common/.github/workflows/reusable-ci.yml@6a8ac3ff4d93fa4776400b2be917ddfae62263f4
     permissions:
       contents: read
       packages: read
