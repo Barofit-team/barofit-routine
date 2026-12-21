@@ -1,0 +1,16 @@
+name: CI Image Change Safety
+on:
+  pull_request:
+    branches: [dev, main]
+    paths: ['scripts/ci/**', '.github/workflows/ecr-publish.yml', '.github/workflows/ci-image-gate.yml']
+  push:
+    branches: [dev, main]
+    paths: ['scripts/ci/**', '.github/workflows/ecr-publish.yml', '.github/workflows/ci-image-gate.yml']
+permissions:
+  contents: read
+jobs:
+  image-change-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
